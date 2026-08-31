@@ -3,14 +3,21 @@ import mongoose, { Schema } from "mongoose";
 /**
  * A single relationship-level record: the smallest distance ever
  * measured between "me" and "her". There is at most one document in
- * this collection, addressed by a fixed _id ("closest") — updates are
- * a plain atomic upsert guarded by a `$gt` filter (see
- * src/app/api/location/route.js) rather than a find-then-write race
- * that two near-simultaneous location updates could corrupt.
+ * this collection — no custom _id trick, just a normal auto-generated
+ * one. Reads/writes always target it via an empty filter (`{}`), which
+ * matches "the one document" if it exists and creates it via upsert if
+ * it doesn't — see src/app/api/location/route.js.
+ *
+ * (An earlier version of this schema used a fixed string _id with
+ * `_id: false` in the schema options, which is a contradictory
+ * combination — Mongoose can end up not applying the custom _id
+ * default on insert, so upserts silently landed under a random
+ * auto-generated _id instead of the one being queried for, and the
+ * record looked like it never saved. This version can't have that
+ * problem.)
  */
 const DistanceRecordSchema = new Schema(
   {
-    _id: { type: String, default: "closest" },
     closestDistanceMeters: { type: Number, required: true },
     recordedAt: { type: Date, required: true },
     meLocation: {
@@ -22,7 +29,7 @@ const DistanceRecordSchema = new Schema(
       longitude: Number,
     },
   },
-  { timestamps: true, _id: false }
+  { timestamps: true }
 );
 
 export default mongoose.models.DistanceRecord || mongoose.model("DistanceRecord", DistanceRecordSchema);

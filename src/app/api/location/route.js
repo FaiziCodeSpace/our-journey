@@ -35,7 +35,10 @@ export async function GET() {
     const [meDoc, herDoc, record] = await Promise.all([
       Location.findOne({ identity: ME }).lean(),
       Location.findOne({ identity: HER }).lean(),
-      DistanceRecord.findById("closest").lean(),
+      // Sorted ascending so this is self-healing even if a stray extra
+      // document ever exists (e.g. from data written under the old,
+      // buggy schema) — it always surfaces the actual best one.
+      DistanceRecord.findOne({}).sort({ closestDistanceMeters: 1 }).lean(),
     ]);
 
     const me = serializeLocation(meDoc);
@@ -100,7 +103,7 @@ export async function POST(request) {
     const otherIdentity = getOtherIdentity(identity);
     const otherDoc = await Location.findOne({ identity: otherIdentity }).lean();
 
-    let closest = await DistanceRecord.findById("closest").lean();
+    let closest = await DistanceRecord.findOne({}).sort({ closestDistanceMeters: 1 }).lean();
     let distanceMeters = null;
     let newRecord = false;
 
@@ -112,7 +115,7 @@ export async function POST(request) {
     if (otherDoc) {
       distanceMeters = haversineDistanceMeters(mine, otherDoc);
 
-      if (distanceMeters != null) {
+      if (distanceMeters != null && (!closest || distanceMeters < closest.closestDistanceMeters)) {
         const meLoc =
           identity === ME
             ? { latitude: mine.latitude, longitude: mine.longitude }
@@ -122,32 +125,25 @@ export async function POST(request) {
             ? { latitude: mine.latitude, longitude: mine.longitude }
             : { latitude: otherDoc.latitude, longitude: otherDoc.longitude };
 
-        try {
-          // Atomic + race-safe: this only matches (and writes) if the
-          // stored record is still worse than the new distance — or if
-          // no record exists yet at all, which is exactly the "very
-          // first update" case (filter matches zero docs, upsert
-          // inserts fresh). If two POSTs land nearly simultaneously and
-          // the other one already won, this filter matches zero docs
-          // and upsert:true tries to insert a duplicate _id — caught
-          // below as "not a new record", not a real error.
-          const updated = await DistanceRecord.findOneAndUpdate(
-            { _id: "closest", closestDistanceMeters: { $gt: distanceMeters } },
-            {
-              $set: {
-                closestDistanceMeters: distanceMeters,
-                recordedAt: new Date(),
-                meLocation: meLoc,
-                herLocation: herLoc,
-              },
+        // Plain upsert on an empty filter: matches "the one document" if
+        // it exists (regardless of its value — the improvement check
+        // above already decided we should write), creates it if it
+        // doesn't. No custom _id, no $gt-in-the-filter cleverness, no
+        // duplicate-key edge case to reason about — just an obviously
+        // correct read-then-write for a private, low-frequency app.
+        closest = await DistanceRecord.findOneAndUpdate(
+          {},
+          {
+            $set: {
+              closestDistanceMeters: distanceMeters,
+              recordedAt: new Date(),
+              meLocation: meLoc,
+              herLocation: herLoc,
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
-          );
-          closest = updated;
-          newRecord = true;
-        } catch (err) {
-          if (err?.code !== 11000) throw err;
-        }
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+        newRecord = true;
       }
     }
 

@@ -185,6 +185,42 @@ colors/labels.
   never auto-prompts for permission). If the VAPID keys aren't set, this
   toggle just doesn't appear; nothing else is affected.
 
+## Third pass: map watermark, SSR crash, closest-record still empty
+
+- **"API key required" watermark**: CartoDB's free raster tile
+  endpoints (used for the Voyager/Light/Dark styles) now require a key
+  and show a watermark instead of the map without one. Replaced the
+  whole style set with providers that are still genuinely free with no
+  key — standard OpenStreetMap ("Classic"), Humanitarian OSM ("Clean"),
+  and OpenTopoMap ("Topo"). "Dark" no longer uses a separate tile
+  provider at all — it reuses the standard OSM tiles with a CSS filter
+  (`invert(1) hue-rotate(180deg) ...`) applied to the Leaflet tile pane
+  only, so markers keep their real colors and there's no key to lose a
+  second time.
+- **`window is not defined` SSR crash**: `OurLocation.jsx` had
+  `import { MAP_STYLES } from "./LocationMap"` — a *static* import of a
+  file that also does `import L from "leaflet"` at module scope, which
+  touches `window` on load. The `next/dynamic(..., { ssr: false })`
+  wrapper around the map component only protects *that* import; a
+  second, separate static import of the same file bypasses it entirely
+  and drags leaflet's init into server rendering. Fixed by moving
+  `MAP_STYLES` into its own module (`src/lib/mapStyles.js`) with zero
+  dependency on leaflet — confirmed by actually running `next dev` and
+  force-rendering `OurLocation` server-side (not just `next build`,
+  which doesn't execute dynamic routes and had missed this).
+- **Closest-ever record still not saving**: a second, unrelated cause
+  from the "as accurate as possible" pass — a fix noisier than 100m
+  accuracy was silently dropped client-side before ever reaching the
+  server. That's fine on a phone's GPS, but desktop/laptop Wi-Fi-based
+  geolocation (as in the reported screenshot) routinely reports
+  hundreds of meters to multi-km accuracy, so on desktop *no* fix ever
+  passed the filter and the server-side write logic (fixed in the
+  previous pass) never had anything to act on. The threshold is now
+  much looser (50km, i.e. only rejects genuinely broken readings), and
+  each person's accuracy is now shown in the UI (e.g. "· ±420m") instead
+  of being silently gatekept — more honest than pretending every fix is
+  precise.
+
 ## Still open / worth deciding next
 1. **Diary pairing**: left/right pages are paired by chronological index (your Nth entry opposite her Nth
    entry), not by nearest date. Swap in `DiarySpread.jsx` if you want date-based pairing instead.

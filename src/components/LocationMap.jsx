@@ -3,32 +3,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-
-// Free, no-API-key raster tile styles. CartoDB tiles need attribution
-// (included) but no token — switching between these is just swapping
-// the tile layer URL, never touching the map instance itself.
-export const MAP_STYLES = {
-  voyager: {
-    label: "Voyager",
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-  },
-  light: {
-    label: "Light",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-  },
-  dark: {
-    label: "Dark",
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-  },
-  classic: {
-    label: "Classic",
-    url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  },
-};
+import { MAP_STYLES } from "@/lib/mapStyles";
 
 const SUN_GLYPH = {
   day: `<circle cx="12" cy="12" r="4.2" fill="#F7B733"/><g stroke="#F7B733" stroke-width="1.6" stroke-linecap="round"><path d="M12 2.5v2.6M12 18.9v2.6M21.5 12h-2.6M5.1 12H2.5M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8M18.4 18.4l-1.8-1.8M7.4 7.4 5.6 5.6"/></g>`,
@@ -90,7 +65,7 @@ function personIcon({ color, label, gender, sun }) {
   });
 }
 
-export default function LocationMap({ me, her, meMeta, herMeta, meSun, herSun, tileStyle = "voyager" }) {
+export default function LocationMap({ me, her, meMeta, herMeta, meSun, herSun, tileStyle = "classic" }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const tileLayerRef = useRef(null);
@@ -119,14 +94,21 @@ export default function LocationMap({ me, her, meMeta, herMeta, meSun, herSun, t
   }, []);
 
   // Swap the tile layer whenever the chosen style changes — removes the
-  // old layer and adds the new one, never rebuilds the map.
+  // old layer and adds the new one, never rebuilds the map. Also applies
+  // (or clears) a CSS filter on the tile pane only, so "Dark" is just a
+  // filtered version of the same open tiles rather than a separate,
+  // key-gateable dark tile provider — and markers (a different pane)
+  // never get the filter applied to them.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const style = MAP_STYLES[tileStyle] || MAP_STYLES.voyager;
+    const style = MAP_STYLES[tileStyle] || MAP_STYLES.classic;
 
     if (tileLayerRef.current) map.removeLayer(tileLayerRef.current);
     tileLayerRef.current = L.tileLayer(style.url, { attribution: style.attribution, maxZoom: 19 }).addTo(map);
+
+    const tilePane = map.getPane("tilePane");
+    if (tilePane) tilePane.style.filter = style.tileFilter || "";
   }, [tileStyle]);
 
   // Move existing markers (or create/remove them) whenever locations or

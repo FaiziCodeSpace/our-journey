@@ -16,14 +16,24 @@ const LocationMapImpl = dynamic(() => import("./LocationMap"), {
     </div>
   ),
 });
-// MAP_STYLES is a plain object export, safe to pull in statically even
-// though the component itself is dynamically imported.
-import { MAP_STYLES } from "./LocationMap";
+// From the leaflet-free config module, NOT from "./LocationMap" — that
+// file imports leaflet at module scope, which touches `window`. A
+// static import of it here (even for an unrelated named export) would
+// drag that init into server rendering and crash it, despite the
+// dynamic ssr:false import above; the dynamic wrapper only protects
+// the reference it wraps, not other imports of the same module.
+import { MAP_STYLES } from "@/lib/mapStyles";
 
 const POLL_MS = 20000;
 const MOVE_THRESHOLD_M = 8; // ignore GPS jitter smaller than this
 const MIN_POST_INTERVAL_MS = 15000; // ...and never write more often than this
-const MAX_ACCEPTABLE_ACCURACY_M = 100; // discard fixes noisier than this — a bad reading is worse than no reading
+// Below this, a fix is almost certainly garbage (e.g. a stale cell-tower
+// fallback) and gets dropped. Above it, we still send — desktop/laptop
+// Wi-Fi-based geolocation routinely reports hundreds of meters to a few
+// km, and refusing those meant the closest-ever record never got any
+// data to work with on non-GPS devices. Accuracy is shown in the UI
+// instead of being silently gatekept.
+const MAX_ACCEPTABLE_ACCURACY_M = 50000;
 const SHARING_KEY = "memory-lane:location-sharing-enabled";
 const STYLE_KEY = "memory-lane:map-style";
 
@@ -38,7 +48,7 @@ export default function OurLocation({ viewerIdentity, onToast }) {
   const [loadError, setLoadError] = useState(null);
   const [permission, setPermission] = useState("idle"); // idle | prompting | granted | denied | unsupported | error
   const [sharing, setSharing] = useState(false);
-  const [tileStyle, setTileStyle] = useState("voyager");
+  const [tileStyle, setTileStyle] = useState("classic");
   const [, forceTick] = useState(0); // re-render periodically so "x sec ago" / sun state stay fresh, no network involved
 
   const watchIdRef = useRef(null);
@@ -122,9 +132,10 @@ export default function OurLocation({ viewerIdentity, onToast }) {
 
           const { latitude, longitude, accuracy } = pos.coords;
 
-          // A noisy fix is worse than no fix — it can plant a false
-          // "closest ever" record. Wait for a better one instead of
-          // sending it.
+          // Drop only genuinely broken fixes — real desktop/laptop
+          // Wi-Fi-based positioning can legitimately be very imprecise
+          // and still be the best data available; showing accuracy in
+          // the UI is more honest than refusing to record anything.
           if (typeof accuracy === "number" && accuracy > MAX_ACCEPTABLE_ACCURACY_M) return;
 
           const now = Date.now();
@@ -320,6 +331,9 @@ function PersonStatus({ meta, loc, sun, isViewer }) {
             <>
               {timeAgo(loc.updatedAt)}
               {loc.stale && <span className="text-rose/70"> · last known</span>}
+              {typeof loc.accuracy === "number" && (
+                <span className="text-ink/35"> · ±{Math.round(loc.accuracy)}m</span>
+              )}
             </>
           ) : (
             `${meta.label}'s location isn't available right now.`
