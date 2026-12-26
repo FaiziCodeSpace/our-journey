@@ -1,165 +1,258 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import { MAP_STYLES } from "@/lib/mapStyles";
+import * as maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { MAP_STYLES, FALLBACK_STYLE } from "@/lib/mapStyles";
+import { avatarSvg } from "@/lib/avatar";
+import { greatCircle, circleRing, haversineDistanceMeters, formatDistance } from "@/lib/geo";
 
-const SUN_GLYPH = {
-  day: `<circle cx="12" cy="12" r="4.2" fill="#F7B733"/><g stroke="#F7B733" stroke-width="1.6" stroke-linecap="round"><path d="M12 2.5v2.6M12 18.9v2.6M21.5 12h-2.6M5.1 12H2.5M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8M18.4 18.4l-1.8-1.8M7.4 7.4 5.6 5.6"/></g>`,
-  twilight: `<path d="M12 6a6 6 0 016 6H6a6 6 0 016-6z" fill="#F2994A"/><line x1="2" y1="15" x2="22" y2="15" stroke="#F2994A" stroke-width="1.6" stroke-linecap="round"/><g stroke="#F2994A" stroke-width="1.6" stroke-linecap="round"><path d="M12 2.5v1.8M4.5 8.3 6 9.6M19.5 8.3 18 9.6"/></g>`,
-  night: `<path d="M20 13.5a8 8 0 11-9.5-9.4 6.4 6.4 0 009.5 9.4z" fill="#CBD5F5"/>`,
-};
+maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
-function sunBadge(state) {
-  if (!state) return "";
-  return `
-    <div style="
-      position:absolute;top:-4px;right:-4px;width:17px;height:17px;border-radius:9999px;
-      background:#2A2438;display:flex;align-items:center;justify-content:center;
-      box-shadow:0 1px 4px rgba(0,0,0,0.35);
-    ">
-      <svg width="12" height="12" viewBox="0 0 24 24">${SUN_GLYPH[state] || ""}</svg>
-    </div>`;
+const GLIDE_MS = 2500; // how long a character takes to walk to a new position
+const WALK_MIN_M = 3;
+
+/** A round badge with a chibi face, a pointer and a name. CSS in globals.css. */
+function makePerson(who, meta) {
+  const el = document.createElement("div");
+  el.className = "ml-person";
+  el.style.setProperty("--who", meta.color);
+  el.style.setProperty("--soft", meta.colorSoft);
+  const badge = document.createElement("div");
+  badge.className = "ml-badge";
+  badge.innerHTML = avatarSvg(who, { size: 54 });
+  const tag = document.createElement("span");
+  tag.className = "ml-tag";
+  tag.textContent = meta.label;
+  badge.append(tag);
+  el.append(badge);
+  return el;
 }
 
-/**
- * A small circular avatar-style marker — a blue "Him" glyph or a pink
- * "Her" glyph inside a soft-glow disc, a tiny name pill underneath, and
- * an optional corner badge showing whether it's day/twilight/night for
- * that person right now. Built as a Leaflet divIcon (real DOM/CSS, not
- * an image asset) so it stays crisp at any zoom.
- */
-function personIcon({ color, label, gender, sun }) {
-  const glyph =
-    gender === "female"
-      ? `<path d="M12 3a4 4 0 100 8 4 4 0 000-8z" stroke="white" stroke-width="1.8" fill="none"/><path d="M7.5 21c0-3.6 2-6.5 4.5-6.5s4.5 2.9 4.5 6.5" stroke="white" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
-      : `<circle cx="12" cy="8" r="4" stroke="white" stroke-width="1.8" fill="none"/><path d="M5 21c0-4 3.5-7 7-7s7 3 7 7" stroke="white" stroke-width="1.8" fill="none" stroke-linecap="round"/>`;
+const feature = (type, coordinates, properties = {}) => ({ type: "Feature", properties, geometry: { type, coordinates } });
+const collection = (features) => ({ type: "FeatureCollection", features });
 
-  const html = `
-    <div style="display:flex;flex-direction:column;align-items:center;transform:translateY(-6px);">
-      <div style="position:relative;width:36px;height:36px;">
-        <div style="
-          width:36px;height:36px;border-radius:9999px;
-          background:${color};
-          box-shadow:0 0 0 5px ${color}2e, 0 3px 10px rgba(0,0,0,0.25);
-          display:flex;align-items:center;justify-content:center;
-          border:2px solid #fff;
-        ">
-          <svg width="19" height="19" viewBox="0 0 24 24">${glyph}</svg>
-        </div>
-        ${sunBadge(sun)}
-      </div>
-      <span style="
-        margin-top:3px;font-family:var(--font-ui, sans-serif);font-size:10px;font-weight:700;
-        color:#fff;background:${color};padding:1px 7px;border-radius:9999px;
-        box-shadow:0 1px 4px rgba(0,0,0,0.25);white-space:nowrap;
-      ">${label}</span>
-    </div>`;
-
-  return L.divIcon({
-    html,
-    className: "", // suppress Leaflet's default marker box/shadow styling
-    iconSize: [46, 58],
-    iconAnchor: [23, 52],
+function addOverlays(map, meColor, herColor) {
+  if (map.getSource("ml-line")) return;
+  map.addSource("ml-accuracy", { type: "geojson", data: collection([]) });
+  map.addSource("ml-line", { type: "geojson", lineMetrics: true, data: collection([]) });
+  map.addLayer({ id: "ml-accuracy", type: "fill", source: "ml-accuracy", paint: { "fill-color": ["get", "color"], "fill-opacity": 0.13 } });
+  const line = (id, paint) =>
+    map.addLayer({ id, type: "line", source: "ml-line", layout: { "line-cap": "round", "line-join": "round" }, paint });
+  line("ml-line-glow", { "line-color": "#B5384F", "line-width": 14, "line-blur": 12, "line-opacity": 0.35 });
+  line("ml-line", {
+    "line-width": 4.5,
+    "line-gradient": ["interpolate", ["linear"], ["line-progress"], 0, meColor, 0.5, "#B5384F", 1, herColor],
   });
 }
 
-export default function LocationMap({ me, her, meMeta, herMeta, meSun, herSun, tileStyle = "classic" }) {
-  const containerRef = useRef(null);
-  const mapRef = useRef(null);
-  const tileLayerRef = useRef(null);
-  const meMarkerRef = useRef(null);
-  const herMarkerRef = useRef(null);
+/**
+ * The live map: two walking characters, a glowing line stretched between
+ * them with a heart travelling along it, and the distance in the middle.
+ * React only hands over new positions; everything else runs off one
+ * animation frame loop so movement is smooth instead of jumping per update.
+ */
+export default function LocationMap({ me, her, meMeta, herMeta, tileStyle, fitSignal }) {
+  const boxRef = useRef(null);
+  const apiRef = useRef(null);
 
-  // Create the map once — never recreated on data or style updates.
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    // Each mount gets its own holder, so an old map can finish quietly.
+    const holder = document.createElement("div");
+    holder.style.cssText = "width:100%;height:100%";
+    boxRef.current.append(holder);
+    const map = new maplibregl.Map({
+      container: holder,
+      style: (MAP_STYLES[tileStyle] || MAP_STYLES.colorful).url,
+      center: [70, 30],
+      zoom: 3,
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+    });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-    const map = L.map(containerRef.current, {
-      zoomControl: true,
-      attributionControl: true,
-      worldCopyJump: true,
-    }).setView([20, 0], 2);
+    const people = {}; // who -> { marker, el, from, to, now, t0, accuracy, color }
+    const heartEl = document.createElement("div");
+    heartEl.className = "ml-heart";
+    heartEl.textContent = "❤️";
+    const pillEl = document.createElement("div");
+    pillEl.className = "ml-distance";
+    const heart = new maplibregl.Marker({ element: heartEl });
+    const pill = new maplibregl.Marker({ element: pillEl });
+    let path = null;
+    let dirty = true;
+    let fitted = false;
+    let ready = false;
+    let usingFallback = false;
+    let raf = 0;
 
-    mapRef.current = map;
+    map.on("style.load", () => {
+      addOverlays(map, meMeta.color, herMeta.color);
+      ready = true;
+      dirty = true;
+    });
+    map.on("error", (e) => {
+      // Only when the style itself never arrived, not for one missing tile.
+      if (ready || usingFallback) return;
+      console.warn("[map] switching to the backup map:", e.error?.message);
+      usingFallback = true;
+      map.setStyle(FALLBACK_STYLE);
+    });
+
+    function redraw() {
+      const a = people.me?.now;
+      const b = people.her?.now;
+      path = a && b ? greatCircle(a, b) : null;
+      if (ready && map.getSource("ml-line")) {
+        map.getSource("ml-line").setData(collection(path ? [feature("LineString", path)] : []));
+        map.getSource("ml-accuracy").setData(
+          collection(
+            Object.values(people)
+              .filter((p) => p.accuracy > 15 && p.accuracy < 20000)
+              .map((p) => feature("Polygon", [circleRing(p.now, p.accuracy)], { color: p.color }))
+          )
+        );
+        dirty = false;
+      }
+      if (path) {
+        pillEl.textContent = formatDistance(haversineDistanceMeters(a, b));
+        pill.setLngLat(path[Math.floor(path.length / 2)]).addTo(map);
+        heart.setLngLat(path[0]).addTo(map);
+      } else {
+        pill.remove();
+        heart.remove();
+      }
+    }
+
+    function frame(t) {
+      raf = requestAnimationFrame(frame);
+      for (const p of Object.values(people)) {
+        if (!p.to) continue;
+        const k = Math.min(1, (t - p.t0) / GLIDE_MS);
+        const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        p.now = {
+          latitude: p.from.latitude + (p.to.latitude - p.from.latitude) * e,
+          longitude: p.from.longitude + (p.to.longitude - p.from.longitude) * e,
+        };
+        p.marker.setLngLat([p.now.longitude, p.now.latitude]);
+        dirty = true;
+        if (k === 1) {
+          p.to = null;
+          p.el.classList.remove("ml-walking");
+        }
+      }
+      if (dirty) redraw();
+      if (path) {
+        const f = (t / 5000) % 1;
+        const i = f * (path.length - 1);
+        const n = Math.floor(i);
+        const [x1, y1] = path[n];
+        const [x2, y2] = path[Math.min(n + 1, path.length - 1)];
+        heart.setLngLat([x1 + (x2 - x1) * (i - n), y1 + (y2 - y1) * (i - n)]);
+        heartEl.style.opacity = String(Math.min(1, Math.sin(f * Math.PI) * 3));
+      }
+    }
+    raf = requestAnimationFrame(frame);
+
+    function fit(animate = true) {
+      const pts = Object.values(people).map((p) => p.to || p.now);
+      if (!pts.length) return;
+      if (pts.length === 1) {
+        map.easeTo({ center: [pts[0].longitude, pts[0].latitude], zoom: 14, duration: animate ? 900 : 0 });
+        return;
+      }
+      const bounds = new maplibregl.LngLatBounds();
+      greatCircle(pts[0], pts[1]).forEach((c) => bounds.extend(c));
+      map.fitBounds(bounds, { padding: { top: 90, bottom: 50, left: 55, right: 55 }, maxZoom: 16.5, duration: animate ? 900 : 0 });
+    }
+
+    apiRef.current = {
+      fit,
+      setStyle(id) {
+        ready = false;
+        usingFallback = false;
+        map.setStyle((MAP_STYLES[id] || MAP_STYLES.colorful).url);
+      },
+      setPerson(who, loc, meta) {
+        let p = people[who];
+        if (!loc) {
+          if (p) {
+            p.marker.remove();
+            delete people[who];
+            dirty = true;
+          }
+          return;
+        }
+        const pos = { latitude: loc.latitude, longitude: loc.longitude };
+        if (!p) {
+          const el = makePerson(who, meta);
+          const marker = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([pos.longitude, pos.latitude]).addTo(map);
+          p = people[who] = { marker, el, now: pos, to: null, color: meta.color };
+        } else {
+          const target = p.to || p.now;
+          const moved = haversineDistanceMeters(target, pos);
+          if (moved > 0.5) {
+            p.from = p.now;
+            p.to = pos;
+            p.t0 = performance.now();
+            if (moved > WALK_MIN_M) p.el.classList.add("ml-walking");
+          }
+        }
+        p.accuracy = loc.accuracy;
+        p.el.classList.toggle("ml-stale", !!loc.stale);
+        dirty = true;
+      },
+      /** Frames both of you once. After that the view is yours. */
+      settle() {
+        const n = Object.keys(people).length;
+        if (n > (fitted || 0)) {
+          fit(!!fitted);
+          fitted = n;
+        }
+      },
+    };
 
     return () => {
-      map.remove();
-      mapRef.current = null;
-      tileLayerRef.current = null;
-      meMarkerRef.current = null;
-      herMarkerRef.current = null;
+      cancelAnimationFrame(raf);
+      apiRef.current = null;
+      holder.remove();
+      // Removing it mid-download throws "signal is aborted" in the console,
+      // so let the open downloads end first.
+      let gone = false;
+      const remove = () => {
+        if (!gone) map.remove();
+        gone = true;
+      };
+      if (map.loaded()) remove();
+      else {
+        map.once("idle", remove);
+        setTimeout(remove, 8000);
+      }
     };
+    // Built once; later changes go through apiRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Swap the tile layer whenever the chosen style changes — removes the
-  // old layer and adds the new one, never rebuilds the map. Also applies
-  // (or clears) a CSS filter on the tile pane only, so "Dark" is just a
-  // filtered version of the same open tiles rather than a separate,
-  // key-gateable dark tile provider — and markers (a different pane)
-  // never get the filter applied to them.
+  const firstStyle = useRef(tileStyle);
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const style = MAP_STYLES[tileStyle] || MAP_STYLES.classic;
-
-    if (tileLayerRef.current) map.removeLayer(tileLayerRef.current);
-    tileLayerRef.current = L.tileLayer(style.url, { attribution: style.attribution, maxZoom: 19 }).addTo(map);
-
-    const tilePane = map.getPane("tilePane");
-    if (tilePane) tilePane.style.filter = style.tileFilter || "";
+    if (firstStyle.current === tileStyle) return;
+    firstStyle.current = tileStyle;
+    apiRef.current?.setStyle(tileStyle);
   }, [tileStyle]);
 
-  // Move existing markers (or create/remove them) whenever locations or
-  // sun state change — cheap `.setLatLng()`/icon swaps, never a map
-  // teardown/rebuild.
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
+    const api = apiRef.current;
+    if (!api) return;
+    api.setPerson("me", me, meMeta);
+    api.setPerson("her", her, herMeta);
+    api.settle();
+  }, [me, her, meMeta, herMeta]);
 
-    const points = [];
+  useEffect(() => {
+    if (fitSignal) apiRef.current?.fit();
+  }, [fitSignal]);
 
-    if (me) {
-      const latlng = [me.latitude, me.longitude];
-      points.push(latlng);
-      const icon = personIcon({ ...meMeta, sun: meSun });
-      if (!meMarkerRef.current) {
-        meMarkerRef.current = L.marker(latlng, { icon }).addTo(map);
-      } else {
-        meMarkerRef.current.setLatLng(latlng);
-        meMarkerRef.current.setIcon(icon);
-      }
-    } else if (meMarkerRef.current) {
-      meMarkerRef.current.remove();
-      meMarkerRef.current = null;
-    }
-
-    if (her) {
-      const latlng = [her.latitude, her.longitude];
-      points.push(latlng);
-      const icon = personIcon({ ...herMeta, sun: herSun });
-      if (!herMarkerRef.current) {
-        herMarkerRef.current = L.marker(latlng, { icon }).addTo(map);
-      } else {
-        herMarkerRef.current.setLatLng(latlng);
-        herMarkerRef.current.setIcon(icon);
-      }
-    } else if (herMarkerRef.current) {
-      herMarkerRef.current.remove();
-      herMarkerRef.current = null;
-    }
-
-    if (points.length === 2) {
-      map.fitBounds(points, { padding: [56, 56], maxZoom: 14 });
-    } else if (points.length === 1) {
-      map.setView(points[0], 13);
-    }
-    // Depending on primitive lat/lng/sun fields (not the `me`/`her`
-    // objects) is intentional — a new object with the same values
-    // shouldn't move the map or recreate markers.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me?.latitude, me?.longitude, her?.latitude, her?.longitude, meMeta, herMeta, meSun, herSun]);
-
-  return <div ref={containerRef} className="h-full w-full" />;
+  return <div ref={boxRef} className="h-full w-full" />;
 }

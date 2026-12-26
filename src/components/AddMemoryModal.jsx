@@ -29,15 +29,19 @@ export default function AddMemoryModal({ onClose, onSaved, onDeleted, entry = nu
   const [error, setError] = useState(null);
 
   function handleFiles(e) {
-    const chosen = Array.from(e.target.files || []);
+    const chosen = Array.from(e.target.files || []).map((file) => ({ file, url: URL.createObjectURL(file) }));
     setFiles((prev) => [...prev, ...chosen]);
-    setPreviews((prev) => [...prev, ...chosen.map((f) => URL.createObjectURL(f))]);
+    setPreviews((prev) => [...prev, ...chosen.map((c) => c.url)]);
+    e.target.value = ""; // so the same photo can be picked again after removing it
   }
 
   function removePreview(i) {
     const src = previews[i];
     if (entry?.images?.includes(src)) setRemovedExisting((prev) => [...prev, src]);
-    else setFiles((prev) => prev.filter((f) => URL.createObjectURL(f) !== src));
+    else {
+      setFiles((prev) => prev.filter((f) => f.url !== src));
+      URL.revokeObjectURL(src);
+    }
     setPreviews((prev) => prev.filter((_, idx) => idx !== i));
   }
 
@@ -51,7 +55,7 @@ export default function AddMemoryModal({ onClose, onSaved, onDeleted, entry = nu
     setError(null);
 
     try {
-      const newlyUploaded = files.length ? await uploadImages(files) : [];
+      const newlyUploaded = files.length ? await uploadImages(files.map((f) => f.file)) : [];
       const keptExisting = (entry?.images || []).filter((src) => !removedExisting.includes(src));
       const images = [...keptExisting, ...newlyUploaded];
 

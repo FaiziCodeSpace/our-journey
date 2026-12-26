@@ -64,3 +64,15 @@ export function getOtherIdentity(identity) {
 export function identityMeta(identity) {
   return IDENTITY_META[identity] || null;
 }
+
+/**
+ * The right word for each spot in a sentence. With the default labels
+ * that's he/him/his and she/her/her; with real names set it's the name.
+ *   subj "She is here" · obj "Call her" · poss "Her turn"
+ */
+export function names(identity) {
+  const { label } = IDENTITY_META[identity];
+  if (label === "Him") return { subj: "He", obj: "him", poss: "His" };
+  if (label === "Her") return { subj: "She", obj: "her", poss: "Her" };
+  return { subj: label, obj: label, poss: `${label}'s` };
+}

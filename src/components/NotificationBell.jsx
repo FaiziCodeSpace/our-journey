@@ -4,27 +4,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellRing } from "lucide-react";
 import { IDENTITY_META } from "@/lib/identity";
 import { timeAgo } from "@/lib/timeAgo";
-import { getPushStatus, enablePush, disablePush } from "@/lib/pushClient";
+import { getPushStatus, enablePush, disablePush, keepPushAlive } from "@/lib/pushClient";
 
-const POLL_MS = 25000;
+const POLL_MS = 12000;
 
-/**
- * Doubles as the bell trigger and the dropdown panel — reuses the
- * existing Entry/Memory modal in HomeClient (via onOpenMemory) rather
- * than building a second memory viewer.
- */
-export default function NotificationBell({ onOpenMemory }) {
+/** The bell and its dropdown. Polls for anything new while the app is open. */
+export default function NotificationBell({ onOpen, onIncoming }) {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [loaded, setLoaded] = useState(false);
   const [pushStatus, setPushStatus] = useState("unsupported"); // unsupported | unconfigured | not-subscribed | subscribed | denied
   const wrapRef = useRef(null);
+  const lastSeen = useRef(null);
 
   useEffect(() => {
     // Deferred, same reasoning as the unread-count kickoff below.
     const t = setTimeout(() => {
-      getPushStatus().then(setPushStatus).catch(() => {});
+      keepPushAlive().catch(() => {}).then(getPushStatus).then(setPushStatus).catch(() => {});
     }, 0);
     return () => clearTimeout(t);
   }, []);
@@ -41,14 +37,22 @@ export default function NotificationBell({ onOpenMemory }) {
 
   const refreshUnread = useCallback(async () => {
     try {
+      if (document.visibilityState === "hidden") return;
       const res = await fetch("/api/notifications/unread-count");
       if (!res.ok) return;
-      const { count } = await res.json();
+      const { count, latest } = await res.json();
       setUnreadCount(count);
+      // Only things that arrive while the app is open, or a heart that was
+      // waiting, count as "incoming". The rest just sits in the list.
+      if (latest && latest._id !== lastSeen.current) {
+        const first = lastSeen.current === null;
+        lastSeen.current = latest._id;
+        if (!first || latest.type === "heart") onIncoming?.(latest);
+      } else if (lastSeen.current === null) lastSeen.current = "";
     } catch {
       // Silent — the badge catches up on the next poll.
     }
-  }, []);
+  }, [onIncoming]);
 
   useEffect(() => {
     // Deferred via setTimeout(..., 0) rather than called directly: this
@@ -81,12 +85,11 @@ export default function NotificationBell({ onOpenMemory }) {
   async function togglePanel() {
     const next = !open;
     setOpen(next);
-    if (next && !loaded) {
+    if (next) {
       try {
         const res = await fetch("/api/notifications");
         if (res.ok) {
           setNotifications(await res.json());
-          setLoaded(true);
         }
       } catch {
         // leave the panel showing whatever we already have (possibly empty)
@@ -101,7 +104,7 @@ export default function NotificationBell({ onOpenMemory }) {
       fetch(`/api/notifications/${n._id}`, { method: "PATCH" }).catch(() => {});
     }
     setOpen(false);
-    onOpenMemory?.(n.memoryId);
+    onOpen?.(n);
   }
 
   function markAllRead() {
@@ -126,7 +129,7 @@ export default function NotificationBell({ onOpenMemory }) {
       </button>
 
       {open && (
-        <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-80 bg-paper border border-blush rounded-lg shadow-[4px_6px_0_rgba(74,53,64,0.15)] z-50 overflow-hidden animate-[rise-in_0.15s_ease-out]">
+        <div className="fixed sm:absolute left-3 right-3 sm:left-0 sm:right-auto top-16 sm:top-auto sm:mt-2 sm:w-80 bg-paper border border-blush rounded-lg shadow-[4px_6px_0_rgba(74,53,64,0.15)] z-50 overflow-hidden animate-[rise-in_0.15s_ease-out]">
           <div className="flex items-center justify-between px-4 py-3 border-b border-blush/70">
             <span className="font-hand text-xl text-ink">Notifications</span>
             {unreadCount > 0 && (
@@ -157,7 +160,7 @@ export default function NotificationBell({ onOpenMemory }) {
                     />
                     <span className="min-w-0">
                       <span className="block font-ui text-xs text-ink">
-                        <strong>{meta?.label || n.sender}</strong> added a new memory
+                        {n.title}
                       </span>
                       <span className="block font-hand text-base text-ink/70 truncate">{n.message}</span>
                       <span className="block font-ui text-[10px] text-ink/35 mt-0.5">{timeAgo(n.createdAt)}</span>
@@ -179,7 +182,8 @@ export default function NotificationBell({ onOpenMemory }) {
                 </>
               ) : (
                 <>
-                  <Bell size={13} /> Get notified even when the site is closed
+                  <Bell size={13} />
+                  {pushStatus === "denied" ? "Blocked: allow notifications in your browser's site settings" : "Get notified even when the site is closed"}
                 </>
               )}
             </button>

@@ -97,7 +97,7 @@ export async function POST(request) {
     const mine = await Location.findOneAndUpdate(
       { identity },
       { $set: setFields },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
     );
 
     const otherIdentity = getOtherIdentity(identity);
@@ -141,7 +141,7 @@ export async function POST(request) {
               herLocation: herLoc,
             },
           },
-          { upsert: true, new: true, setDefaultsOnInsert: true }
+          { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
         );
         newRecord = true;
       }
@@ -160,5 +160,20 @@ export async function POST(request) {
       { error: "Failed to update location", detail: isDev ? err.message : undefined },
       { status: 500 }
     );
+  }
+}
+
+/** "Stop sharing" really removes your position, so no old pin is left behind. */
+export async function DELETE() {
+  const session = await auth();
+  const identity = getIdentity(session);
+  if (!identity) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    await connectDB();
+    await Location.deleteOne({ identity });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("[DELETE /api/location] failed:", err);
+    return NextResponse.json({ error: "Failed to stop sharing" }, { status: 500 });
   }
 }

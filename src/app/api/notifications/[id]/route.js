@@ -20,7 +20,7 @@ export async function PATCH(request, { params }) {
     const notification = await Notification.findOneAndUpdate(
       { _id: id, recipient: identity },
       { $set: { read: true } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!notification) {
       return NextResponse.json({ error: "Notification not found" }, { status: 404 });

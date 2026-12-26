@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Sun, Sunset, Moon } from "lucide-react";
 import { IDENTITY_META, ME, HER } from "@/lib/identity";
-import { formatDistance, haversineDistanceMeters } from "@/lib/geo";
+import { formatDistance } from "@/lib/geo";
 import { timeAgo } from "@/lib/timeAgo";
 import { sunState, approxLocalTime } from "@/lib/dayNight";
 
@@ -16,26 +16,16 @@ const LocationMapImpl = dynamic(() => import("./LocationMap"), {
     </div>
   ),
 });
-// From the leaflet-free config module, NOT from "./LocationMap" — that
-// file imports leaflet at module scope, which touches `window`. A
-// static import of it here (even for an unrelated named export) would
-// drag that init into server rendering and crash it, despite the
-// dynamic ssr:false import above; the dynamic wrapper only protects
-// the reference it wraps, not other imports of the same module.
 import { MAP_STYLES } from "@/lib/mapStyles";
 
-const POLL_MS = 20000;
-const MOVE_THRESHOLD_M = 8; // ignore GPS jitter smaller than this
-const MIN_POST_INTERVAL_MS = 15000; // ...and never write more often than this
-// Below this, a fix is almost certainly garbage (e.g. a stale cell-tower
-// fallback) and gets dropped. Above it, we still send — desktop/laptop
-// Wi-Fi-based geolocation routinely reports hundreds of meters to a few
-// km, and refusing those meant the closest-ever record never got any
-// data to work with on non-GPS devices. Accuracy is shown in the UI
-// instead of being silently gatekept.
-const MAX_ACCEPTABLE_ACCURACY_M = 50000;
-const SHARING_KEY = "memory-lane:location-sharing-enabled";
-const STYLE_KEY = "memory-lane:map-style";
+const POLL_MS = 4000;
+const STYLE_KEY = "memory-lane:map-style-2";
+
+const NOTICE = {
+  denied: "Location is blocked. Tap the lock icon next to the site address, allow location, then try again.",
+  unsupported: "This browser doesn't support location sharing.",
+  "gps-off": "Your phone's location looks switched off. Turn it on and you'll appear here by yourself.",
+};
 
 const SUN_META = {
   day: { Icon: Sun, label: "Daytime", tint: "from-amber-50 to-orange-50", ring: "#F7B733" },
@@ -43,21 +33,14 @@ const SUN_META = {
   night: { Icon: Moon, label: "Nighttime", tint: "from-indigo-100 to-slate-200", ring: "#6366F1" },
 };
 
-export default function OurLocation({ viewerIdentity, onToast }) {
-  const [data, setData] = useState(null); // { me, her, distanceMeters, closest }
+export default function OurLocation({ viewerIdentity, live, data, setData }) {
   const [loadError, setLoadError] = useState(null);
-  const [permission, setPermission] = useState("idle"); // idle | prompting | granted | denied | unsupported | error
-  const [sharing, setSharing] = useState(false);
-  const [tileStyle, setTileStyle] = useState("classic");
-  const [, forceTick] = useState(0); // re-render periodically so "x sec ago" / sun state stay fresh, no network involved
-
-  const watchIdRef = useRef(null);
-  const lastSentRef = useRef({ pos: null, at: 0 });
+  const [tileStyle, setTileStyle] = useState("colorful");
+  const [fitSignal, setFitSignal] = useState(0);
+  const [, forceTick] = useState(0); // keeps "x sec ago" fresh
+  const sharing = live.status === "on" || live.status === "gps-off";
 
   useEffect(() => {
-    // Deferred via setTimeout(..., 0), same reasoning as the kickoff
-    // effect below — reading localStorage and setting state directly in
-    // an effect body trips the same lint rule.
     const t = setTimeout(() => {
       const saved = localStorage.getItem(STYLE_KEY);
       if (saved && MAP_STYLES[saved]) setTileStyle(saved);
@@ -67,10 +50,11 @@ export default function OurLocation({ viewerIdentity, onToast }) {
 
   function changeTileStyle(id) {
     setTileStyle(id);
-    if (typeof window !== "undefined") localStorage.setItem(STYLE_KEY, id);
+    localStorage.setItem(STYLE_KEY, id);
   }
 
   const refresh = useCallback(async () => {
+    if (document.visibilityState === "hidden") return;
     try {
       const res = await fetch("/api/location");
       if (!res.ok) throw new Error("Couldn't load your locations.");
@@ -79,117 +63,22 @@ export default function OurLocation({ viewerIdentity, onToast }) {
     } catch (err) {
       setLoadError(err.message);
     }
-  }, []);
-
-  const sendLocation = useCallback(
-    async (coords) => {
-      try {
-        const res = await fetch("/api/location", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-            accuracy: coords.accuracy,
-          }),
-        });
-        if (!res.ok) return;
-        const json = await res.json();
-        setData(json);
-        setLoadError(null);
-        if (json.newRecord && json.closest) {
-          onToast?.(`New closest-ever record: ${formatDistance(json.closest.distanceMeters)} 💕`);
-        }
-      } catch {
-        // Silent — the next fix or the next poll tick will retry.
-      }
-    },
-    [onToast]
-  );
-
-  const stopSharing = useCallback(() => {
-    if (watchIdRef.current != null && typeof navigator !== "undefined") {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-    setSharing(false);
-  }, []);
-
-  const startSharing = useCallback(
-    () => {
-      if (typeof window === "undefined" || !("geolocation" in navigator)) {
-        setPermission("unsupported");
-        return;
-      }
-      if (watchIdRef.current != null) return; // already watching
-
-      setPermission("prompting");
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          setPermission("granted");
-          setSharing(true);
-          if (typeof window !== "undefined") localStorage.setItem(SHARING_KEY, "true");
-
-          const { latitude, longitude, accuracy } = pos.coords;
-
-          // Drop only genuinely broken fixes — real desktop/laptop
-          // Wi-Fi-based positioning can legitimately be very imprecise
-          // and still be the best data available; showing accuracy in
-          // the UI is more honest than refusing to record anything.
-          if (typeof accuracy === "number" && accuracy > MAX_ACCEPTABLE_ACCURACY_M) return;
-
-          const now = Date.now();
-          const last = lastSentRef.current;
-          const moved = last.pos
-            ? haversineDistanceMeters(last.pos, { latitude, longitude })
-            : Infinity;
-
-          // Throttle DB writes (not GPS reads): only write when we've
-          // moved enough, or enough time has passed.
-          if (moved < MOVE_THRESHOLD_M && now - last.at < MIN_POST_INTERVAL_MS) return;
-
-          lastSentRef.current = { pos: { latitude, longitude }, at: now };
-          sendLocation({ latitude, longitude, accuracy });
-        },
-        (err) => {
-          watchIdRef.current = null;
-          setSharing(false);
-          if (typeof window !== "undefined") localStorage.setItem(SHARING_KEY, "false");
-          setPermission(err.code === err.PERMISSION_DENIED ? "denied" : "error");
-        },
-        // maximumAge: 0 forces a fresh GPS read every time rather than a
-        // cached one — costs a little more battery, but this is a live
-        // location feature, so freshness/accuracy wins.
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
-      );
-    },
-    [sendLocation]
-  );
+  }, [setData]);
 
   useEffect(() => {
-    // Deferred via setTimeout(..., 0) rather than called directly: this
-    // is a scheduled-callback pattern (same shape as the setIntervals
-    // below), not a synchronous setState call from the effect body.
-    const kickoff = setTimeout(() => {
-      refresh();
-      if (typeof window !== "undefined" && localStorage.getItem(SHARING_KEY) === "true") {
-        startSharing();
-      }
-    }, 0);
+    const kickoff = setTimeout(refresh, 0);
     const poll = setInterval(refresh, POLL_MS);
     const tick = setInterval(() => forceTick((n) => n + 1), 1000);
     return () => {
       clearTimeout(kickoff);
       clearInterval(poll);
       clearInterval(tick);
-      stopSharing();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refresh]);
 
-  function handleStopSharing() {
-    stopSharing();
-    if (typeof window !== "undefined") localStorage.setItem(SHARING_KEY, "false");
+  async function stopSharing() {
+    await live.stop();
+    refresh();
   }
 
   const me = data?.me || null;
@@ -209,14 +98,14 @@ export default function OurLocation({ viewerIdentity, onToast }) {
         <h2 className="font-hand text-3xl text-ink rotate-[-1deg]">Our Location ❤️</h2>
         {!sharing ? (
           <button
-            onClick={() => startSharing()}
+            onClick={() => live.start()}
             className="shrink-0 font-ui text-xs font-semibold text-paper bg-rose px-3 py-1.5 rounded-full shadow-[0_2px_8px_rgba(181,56,79,0.3)] hover:brightness-110 active:scale-95 transition"
           >
             Share my location
           </button>
         ) : (
           <button
-            onClick={handleStopSharing}
+            onClick={stopSharing}
             className="shrink-0 font-ui text-xs font-semibold text-rose border border-rose/40 px-3 py-1.5 rounded-full hover:bg-rose/5 transition"
           >
             Stop sharing
@@ -232,27 +121,16 @@ export default function OurLocation({ viewerIdentity, onToast }) {
         </p>
       )}
 
-      {permission === "denied" && (
-        <p className="font-ui text-xs text-rose bg-rose/5 border border-rose/20 rounded-md px-3 py-2 mb-3">
-          Location permission is required to share your live location. Enable it in your browser&rsquo;s
-          site settings, then try again.
-        </p>
-      )}
-      {permission === "unsupported" && (
-        <p className="font-ui text-xs text-rose bg-rose/5 border border-rose/20 rounded-md px-3 py-2 mb-3">
-          Your browser doesn&rsquo;t support location sharing.
-        </p>
-      )}
-      {permission === "error" && (
-        <p className="font-ui text-xs text-rose bg-rose/5 border border-rose/20 rounded-md px-3 py-2 mb-3">
-          Couldn&rsquo;t get your location right now — check your device&rsquo;s location settings and try again.
+      {NOTICE[live.status] && (
+        <p role="status" className="font-ui text-xs text-rose bg-rose/5 border border-rose/20 rounded-md px-3 py-2 mb-3">
+          {NOTICE[live.status]}
         </p>
       )}
       {loadError && <p className="font-ui text-xs text-rose mb-3">{loadError}</p>}
 
-      <div className="relative h-56 sm:h-72 rounded-lg border border-blush overflow-hidden bg-baby-pink/30">
+      <div className="relative h-[56vh] min-h-72 max-h-[560px] rounded-lg border border-blush overflow-hidden bg-baby-pink/30">
         {me || her ? (
-          <LocationMapImpl me={me} her={her} meMeta={meMeta} herMeta={herMeta} meSun={meSun} herSun={herSun} tileStyle={tileStyle} />
+          <LocationMapImpl me={me} her={her} meMeta={meMeta} herMeta={herMeta} tileStyle={tileStyle} fitSignal={fitSignal} />
         ) : (
           <div className="h-full w-full flex items-center justify-center text-center px-6">
             <p className="font-ui text-sm text-ink/40">
@@ -264,7 +142,12 @@ export default function OurLocation({ viewerIdentity, onToast }) {
 
       {/* Map style picker — purely cosmetic, swaps tiles without moving markers */}
       <div className="flex items-center gap-1.5 mt-2 overflow-x-auto pretty-scroll">
-        <span className="font-ui text-[10px] uppercase tracking-wide text-ink/35 shrink-0">Map style</span>
+        <button
+          onClick={() => setFitSignal((n) => n + 1)}
+          className="shrink-0 font-ui text-[11px] font-semibold px-2.5 py-1 rounded-full bg-ink text-paper"
+        >
+          Show us both
+        </button>
         {Object.entries(MAP_STYLES).map(([id, style]) => (
           <button
             key={id}

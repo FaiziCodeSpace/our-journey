@@ -104,23 +104,89 @@ body {
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* Tailwind's Preflight resets `img { max-width: 100%; height: auto }`,
-   which breaks Leaflet — its 256px tiles and markers are positioned via
-   absolute CSS assuming their real pixel size, so a max-width/height:auto
-   reset squishes and misaligns them. This undoes Preflight scoped to
-   Leaflet's own containers only. */
-.leaflet-container img {
-  max-width: none !important;
-  max-height: none !important;
+/* ---- live map ---- */
+.maplibregl-map { font-family: var(--font-ui), sans-serif; background: var(--color-baby-pink); }
+.maplibregl-ctrl-attrib { font-size: 9px !important; }
+.ml-person { width: 60px; height: 76px; pointer-events: none; }
+.ml-badge { position: relative; width: 60px; height: 60px; border-radius: 50%; background: var(--soft); border: 3px solid #fff; box-shadow: 0 0 0 3px var(--who), 0 6px 14px rgba(74,53,64,.35); display: grid; place-items: end center; transform-origin: 50% 118%; animation: ml-breathe 3s ease-in-out infinite; }
+.ml-badge::after { content: ""; position: absolute; left: 50%; bottom: -14px; margin-left: -7px; border: 7px solid transparent; border-top: 9px solid var(--who); border-bottom: 0; }
+.ml-badge svg { border-radius: 0 0 27px 27px; }
+.ml-stale .ml-badge { filter: grayscale(.6) opacity(.8); }
+.ml-tag { position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%); font-size: 10px; line-height: 1.3; font-weight: 700; color: #fff; background: var(--who); padding: 0 8px; border-radius: 99px; z-index: 1; white-space: nowrap; }
+.ml-walking .ml-badge { animation: ml-hop .42s ease-in-out infinite alternate; }
+.av-eyes { transform-box: fill-box; transform-origin: 50% 50%; animation: av-blink 4.5s infinite; }
+@keyframes av-blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.08); } }
+.ml-distance { background: var(--color-paper); color: var(--color-rose); border: 1.5px solid var(--color-rose); border-radius: 99px; padding: 2px 10px; font-weight: 700; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.2); white-space: nowrap; z-index: 2; }
+.ml-heart { font-size: 16px; line-height: 1; pointer-events: none; }
+@keyframes ml-breathe { 50% { transform: translateY(-3px); } }
+@keyframes ml-hop { from { transform: translateY(0) rotate(-8deg) scale(1.03,.97); } to { transform: translateY(-9px) rotate(8deg); } }
+
+/* ---- hearts that float up for "thinking of you" ---- */
+@keyframes heart-rise {
+  0% { transform: translate(0, 0) scale(.4); opacity: 0; }
+  12% { opacity: 1; }
+  100% { transform: translate(var(--dx), -105vh) scale(1.1) rotate(var(--r)); opacity: 0; }
 }
-.leaflet-container {
-  font-family: var(--font-ui), sans-serif;
-  background: var(--color-baby-pink);
+@keyframes envelope-open {
+  from { transform: rotateX(0); }
+  to { transform: rotateX(180deg); }
 }
-.leaflet-control-attribution {
-  font-size: 9px !important;
-  background: rgba(251, 241, 231, 0.85) !important;
+@keyframes letter-out {
+  from { transform: translateY(40px) scale(.94); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
-.leaflet-control-zoom a {
-  color: var(--color-ink) !important;
+@keyframes uno-shout {
+  0% { transform: scale(.3) rotate(-8deg); opacity: 0; }
+  20% { transform: scale(1.15) rotate(-4deg); opacity: 1; }
+  70% { transform: scale(1) rotate(-4deg); opacity: 1; }
+  100% { transform: scale(1.1) rotate(-4deg); opacity: 0; }
 }
+@keyframes float-up { 0% { transform: translateY(0) scale(.5); opacity: 0; } 15% { opacity: 1; transform: translateY(-20px) scale(1.2); } 100% { transform: translateY(-230px) scale(1); opacity: 0; } }
+@keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes nope { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+@keyframes note { 0% { transform: scale(.7); opacity: 0; } 10% { transform: scale(1.06); opacity: 1; } 16% { transform: scale(1); } 78% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---- game reactions: each emoji moves in its own way ---- */
+.emote-in { animation: emote-in 2.5s ease-out forwards; }
+@keyframes emote-in { 0% { transform: scale(0) translateY(60px); opacity: 0; } 14% { transform: scale(1.25) translateY(0); opacity: 1; } 22% { transform: scale(1); } 76% { transform: scale(1) translateY(0); opacity: 1; } 100% { transform: scale(.7) translateY(-90px); opacity: 0; } }
+.emote-tease { animation: em-wag .2s ease-in-out 6 alternate; transform-origin: 50% 90%; }
+.emote-laugh { animation: em-jump .155s ease-in-out 12 alternate; }
+.emote-love { animation: em-beat .75s ease-out 3; }
+.emote-kiss { animation: em-kiss .7s ease-in-out 2; }
+.emote-ooh { animation: em-wag .5s ease-in-out 4 alternate; }
+.emote-cry { animation: em-shake .12s linear 16 alternate; }
+.emote-angry { animation: em-shake .06s linear 20 alternate; filter: drop-shadow(0 0 14px rgba(222,44,69,.8)); }
+.emote-scream { animation: em-shake .07s linear 16 alternate, em-grow 1s ease-out; }
+.emote-clap { animation: em-clap .14s ease-in-out 10 alternate; }
+.emote-party { animation: em-wag .16s ease-in-out 10 alternate; }
+.emote-sleep { animation: em-breathe 1.25s ease-in-out 2; }
+.emote-poop { animation: em-jump .11s ease-in-out 8 alternate; }
+@keyframes em-wag { from { transform: rotate(-20deg); } to { transform: rotate(20deg); } }
+@keyframes em-jump { to { transform: translateY(-14px) scale(1.05,.95); } }
+@keyframes em-beat { 0%, 45%, 100% { transform: scale(1); } 10% { transform: scale(1.3); } 22% { transform: scale(1.02); } 32% { transform: scale(1.2); } }
+@keyframes em-kiss { 45% { transform: scale(1.5) rotate(-8deg); } }
+@keyframes em-shake { from { transform: translateX(-6px) rotate(-3deg); } to { transform: translateX(6px) rotate(3deg); } }
+@keyframes em-grow { 60% { scale: 1.4; } }
+@keyframes em-clap { to { transform: scale(1.22) rotate(-10deg); } }
+@keyframes em-breathe { 50% { transform: scale(1.22,1.12); } }
+
+/* ---- letters ---- */
+@keyframes digit-in { from { transform: translateY(-70%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes letter-wiggle { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(-3deg) scale(1.02); } 80% { transform: rotate(3deg) scale(1.02); } 85% { transform: rotate(-2deg); } 90% { transform: rotate(2deg); } }
+
+/* ---- "us, so far": the walk ---- */
+.walk-scroll { scrollbar-width: none; }
+.walk-scroll::-webkit-scrollbar { display: none; }
+.walk-balloon { animation: balloon-sway 4.5s ease-in-out infinite; transform-box: view-box; }
+@keyframes balloon-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+.walk-person { transition: transform .25s; }
+.walking .walk-body { animation: walk-hop .3s ease-in-out infinite alternate; }
+.walking .walk-second .walk-body { animation-delay: -.15s; }
+.walk-leg { transform-box: fill-box; transform-origin: 50% 0; }
+.walking .walk-leg-a { animation: walk-step .3s ease-in-out infinite alternate; }
+.walking .walk-leg-b { animation: walk-step .3s ease-in-out infinite alternate-reverse; }
+@keyframes walk-hop { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-4px) rotate(2deg); } }
+@keyframes walk-step { from { transform: rotate(-28deg); } to { transform: rotate(28deg); } }
+.walk-star { animation: walk-twinkle 2.6s ease-in-out infinite; }
+@keyframes walk-twinkle { 50% { opacity: .25; } }
+@keyframes cloud-drift { from { transform: translateX(-6px); } to { transform: translateX(10px); } }

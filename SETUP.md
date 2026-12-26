@@ -230,3 +230,17 @@ colors/labels.
 4. **Cloudinary preset is unsigned** — fine for a private two-person app, but anyone with the public cloud
    name + preset could technically upload to your account. Say the word if you want it switched to signed
    uploads (adds a small server step).
+
+## Fourth pass: new map, games, letters, reliable notifications
+
+This replaces the map notes above (Leaflet and its tile styles are gone).
+
+- **Map**: MapLibre + OpenFreeMap, no key. `npm install` copies its worker file into `public/maplibre`.
+- **Location** is shared while the app is open on any tab. "Stop sharing" now deletes the saved position.
+- **Permissions**: one welcome screen per phone (`PermissionGate.jsx`), then the browser remembers.
+- **Notifications**: everything goes through `src/lib/notify.js`. Push needs the three `VAPID` values on Vercel too. `npm run setup:push` creates them.
+- **Games**: rules live on the server in `src/lib/games`, one MongoDB document per game. Phones ask for updates about once a second, so there is no extra service to sign up for.
+- **Questions**: `src/lib/games/questions.js`, one per line. Add new ones at the end of a list.
+- **Letters**: a locked letter's text is never sent to the recipient's phone before its date.
+- **Daily job**: `vercel.json` calls `/api/cron/daily` at 9:00 Pakistan time for "on this day" and letters. Optional: set `CRON_SECRET` on Vercel.
+- **Names**: set `NEXT_PUBLIC_ME_LABEL` and `NEXT_PUBLIC_HER_LABEL` to show real names instead of Him/Her.

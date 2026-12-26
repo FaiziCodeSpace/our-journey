@@ -20,3 +20,9 @@ pnpm-debug.log*
 
 # macOS
 .DS_Store
+
+# Copied from node_modules on install
+public/maplibre
+
+# Local helper with a password in it
+generate.js
