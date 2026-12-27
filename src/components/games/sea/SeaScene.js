@@ -43,7 +43,7 @@ function textSprite(text, { color = "#fff", bg = null, size = 0.62, px = 64 } = 
 
 /** A tiling ripple picture. Reading it is far cheaper than doing the maths per
  *  pixel, which is what made the old water slow on phones and laptops. */
-function rippleTexture() {
+export function rippleTexture() {
   const n = 256;
   const data = new Uint8Array(n * n * 4);
   const waves = Array.from({ length: 26 }, (_, i) => {

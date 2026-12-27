@@ -31,7 +31,7 @@ export function makeDesk(ctx) {
   return { ctx, out, noise };
 }
 
-function desk() {
+export function desk() {
   if (typeof window === "undefined") return null;
   if (!live) {
     const AC = window.AudioContext || window.webkitAudioContext;

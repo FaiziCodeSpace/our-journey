@@ -7,8 +7,8 @@ import Reactions from "./Reactions";
 import { useFullscreen } from "./useFullscreen";
 import { isMuted, setMuted, sfx } from "@/lib/sfx";
 
-/** Everything the three games share: score bar, waiting room, result. */
-export default function GameShell({ title, api, onExit, holdResult = false, recap, fullscreen = false, children }) {
+/** Everything the games share: score bar, waiting room, result. */
+export default function GameShell({ title, api, onExit, holdResult = false, recap, fullscreen = false, coop = false, children }) {
   const { game, act, offline } = api;
   const rootRef = useRef(null);
   const [full, toggleFull] = useFullscreen(rootRef);
@@ -44,11 +44,11 @@ export default function GameShell({ title, api, onExit, holdResult = false, reca
           {game && (
             <p className="font-ui text-xs text-ink/70 flex items-center gap-1.5 mt-0.5">
               <span className={`h-2 w-2 rounded-full ${game.foeOnline ? "bg-green-500" : "bg-ink/25"}`} />
-              {who.subj} {game.foeOnline ? "is here" : "is away"} · You {game.stats[game.you]} – {game.stats[foeId]} {foe.label}
+              {who.subj} {game.foeOnline ? "is here" : "is away"}{!coop && ` · You ${game.stats[game.you]} – ${game.stats[foeId]} ${foe.label}`}
             </p>
           )}
         </div>
-        {game?.status === "playing" && (
+        {game?.status === "playing" && !coop && (
           <button onClick={() => window.confirm("Give up this game?") && act({ kind: "forfeit" })} aria-label="Give up" className="h-10 w-10 grid place-items-center rounded-full bg-paper border border-blush text-ink/70"><Flag size={16} /></button>
         )}
         {fullscreen && (
@@ -92,7 +92,7 @@ export default function GameShell({ title, api, onExit, holdResult = false, reca
       {over && (
         <div className="mt-4 rounded-2xl border border-blush bg-paper p-6 text-center animate-[rise-in_0.4s_ease-out]">
           <p className="font-hand text-4xl text-rose">
-            {game.winner === "draw" ? "It's a tie! 💞" : game.winner === game.you ? "You won! 🎉" : `${who.subj} won this one 🏆`}
+            {coop ? "You both made it out 🌅" : game.winner === "draw" ? "It's a tie! 💞" : game.winner === game.you ? "You won! 🎉" : `${who.subj} won this one 🏆`}
           </p>
           {recap}
           <button onClick={() => act({ kind: "rematch" })} className="mt-4 font-ui text-sm font-semibold bg-rose text-paper px-6 py-3 rounded-full">Play again</button>

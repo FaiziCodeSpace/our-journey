@@ -7,9 +7,13 @@ import { EMOTES } from "./emotes";
 import * as battleship from "./battleship";
 import * as uno from "./uno";
 import * as know from "./know";
+import * as water from "./water";
+import * as back from "./back";
 
-const ENGINES = { battleship, uno, know };
-export const GAME_NAMES = { battleship: "Battleship", uno: "Uno", know: "How Well Do You Know Me?" };
+const ENGINES = { battleship, uno, know, water, back };
+const LIVE = new Set(["water", "back"]);
+const LIVE_MAX = 24000; // characters
+export const GAME_NAMES = { battleship: "Battleship", uno: "Uno", know: "How Well Do You Know Me?", water: "Still Water", back: "Backrooms" };
 const ONLINE_MS = 8000;
 const INVITE_COOLDOWN_MS = 30000;
 
@@ -67,6 +71,7 @@ function present(type, doc, identity) {
     stats: { me: doc.stats?.me || 0, her: doc.stats?.her || 0, draw: doc.stats?.draw || 0 },
     foeOnline: isOnline(doc, foe),
     foeEmotes: (doc.emotes?.[foe] || []).filter((e) => Date.now() - e.at < 12000),
+    ...(LIVE.has(type) ? { foeSignal: isOnline(doc, foe) ? doc.signals?.[foe] || null : null } : {}),
     view: doc.state && doc.status !== "lobby" ? ENGINES[type].view(doc.state, identity, doc.status === "over") : null,
   };
 }
@@ -104,6 +109,19 @@ export async function perform(type, identity, action) {
   if (action.kind === "leave") {
     await Game.updateOne({ type }, { $set: { [`seen.${identity}`]: null } }, { timestamps: false });
     return { ok: true };
+  }
+  if (action.kind === "signal" || action.kind === "net") {
+    if (!LIVE.has(type)) throw new UserError("This game doesn't do that.");
+    const field = action.kind === "signal" ? "signals" : "net";
+    const data = action.data;
+    if (!data || typeof data !== "object" || JSON.stringify(data).length > LIVE_MAX) throw new UserError("Bad request.");
+    // One round trip: leave my message, take theirs.
+    const doc = await Game.findOneAndUpdate(
+      { type },
+      { $set: { [`${field}.${identity}`]: data, [`seen.${identity}`]: new Date() } },
+      { returnDocument: "after", timestamps: false }
+    ).lean();
+    return { data: doc && isOnline(doc, foe) ? doc[field]?.[foe] || null : null };
   }
   if (action.kind === "emote") {
     if (!Object.hasOwn(EMOTES, action.emote)) throw new UserError("Unknown emoji.");
@@ -147,6 +165,8 @@ export async function perform(type, identity, action) {
         }
         return true;
       }
+      // Both phones report the last floor. The second one isn't a mistake.
+      if (action.kind === "level" && next.status === "over") return false;
       if (next.status !== "playing") throw new GameError("The game isn't running.");
       if (action.kind === "forfeit") {
         finish(engine, next, foe);

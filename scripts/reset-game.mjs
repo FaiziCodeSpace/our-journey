@@ -1,11 +1,11 @@
 // Sets one game's scores back to 0 and clears any unfinished round.
-//   node scripts/reset-game.mjs know        (or: uno, battleship)
+//   node scripts/reset-game.mjs know        (or: uno, battleship, water, back)
 import nextEnv from "@next/env";
 import mongoose from "mongoose";
 
 const type = process.argv[2];
-if (!["know", "uno", "battleship"].includes(type)) {
-  console.log("Say which game: node scripts/reset-game.mjs know   (or uno, battleship)");
+if (!["know", "uno", "battleship", "water", "back"].includes(type)) {
+  console.log("Say which game: node scripts/reset-game.mjs know   (or uno, battleship, water, back)");
   process.exit(1);
 }
 nextEnv.loadEnvConfig(process.cwd(), true, { info() {}, error: console.error });
