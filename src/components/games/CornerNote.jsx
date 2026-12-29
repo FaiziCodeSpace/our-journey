@@ -20,6 +20,14 @@ export default function CornerNote({ title, children, short, stay = false, tone 
     return () => clearTimeout(t);
   }, [open, stay]);
 
+  // On a computer the mouse is busy looking around, so H does what tapping does.
+  useEffect(() => {
+    if (!short || hidden) return;
+    const onKey = (e) => e.code === "KeyH" && !e.repeat && setOpen(true);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [short, hidden]);
+
   if (hidden) return null;
   if (open || stay) return (
     <div role="status" className={`w-fit max-w-[14.5rem] rounded-2xl border px-3 py-2 text-left font-ui text-[0.8rem] leading-snug text-white/90 ${TONES[tone]}`}>

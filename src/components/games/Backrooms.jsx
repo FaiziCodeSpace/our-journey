@@ -8,6 +8,7 @@ import Reactions from "./Reactions";
 import Avatar from "../Avatar";
 import { useGame } from "./useGame";
 import { useFullscreen } from "./useFullscreen";
+import { KeyHints, MouseSpeed, useMouseLook } from "./useMouseLook";
 import { World, FLOORS } from "./back/World";
 import { drawSymbol } from "./back/scene";
 import { SYMBOLS } from "./back/maze";
@@ -107,7 +108,15 @@ function Rooms({ api }) {
     if (world && !world.dead) world.setSoft(soft);
   }, [world, soft]);
 
-  useKeys(world, !!hud.pad);
+  const pad = !!hud.pad;
+  const use = useCallback(() => world?.use(), [world]);
+  const mouse = useMouseLook(stageRef, world, { active: ready && !over && !menu && !failed && !pad, onClick: use });
+  const { grab } = mouse;
+  const closePad = useCallback(() => {
+    setHud((h) => ({ ...h, pad: false }));
+    grab();
+  }, [grab]);
+  useKeys(world, pad, live);
   const playing = world && !over && !live.paused;
 
   return (
@@ -117,7 +126,7 @@ function Rooms({ api }) {
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none" style={{ opacity: Math.max(0, (live.tension || 0) - 0.4), background: "radial-gradient(ellipse at center,transparent 38%,rgba(120,0,8,.8) 112%)" }} />
         <div aria-hidden="true" className="absolute inset-[-50%] pointer-events-none water-grain" />
 
-        {world && !over && !hud.scare && <Controls world={world} live={live} />}
+        {world && !over && !hud.scare && <Controls world={world} live={live} mouse={mouse} />}
 
         <div className="absolute inset-x-0 top-0 z-30 p-3 flex items-start gap-2 pointer-events-none">
           <div className="flex-1 min-w-0 flex flex-col items-start gap-2">
@@ -136,8 +145,9 @@ function Rooms({ api }) {
               <span className="flex-1"><span className="block">Gentle scares</span><span className="block text-xs text-white/65">No sudden face or scream</span></span>
               <span className={`h-6 w-10 rounded-full p-0.5 transition-colors ${soft ? "bg-[#e0b83c]" : "bg-white/25"}`}><span className={`block h-5 w-5 rounded-full bg-white transition-transform ${soft ? "translate-x-4" : ""}`} /></span>
             </button>
+            <MouseSpeed mouse={mouse} />
             <button onClick={async () => { if (!window.confirm("Start a new run from floor 1, for both of you?")) return; setMenu(false); await act({ kind: "restart" }); }} className="w-full text-left rounded-xl px-3 py-2.5 hover:bg-white/10">New run from floor 1</button>
-            <p className="flex items-center gap-2 px-3 py-2 text-xs text-white/65"><Wifi size={14} /> {live.direct ? "Phones connected directly" : "Connected through the server"}</p>
+            <p className="flex items-center gap-2 px-3 py-2 text-xs text-white/65"><Wifi size={14} /> {live.direct ? "Connected directly to each other" : "Connected through the server"}</p>
           </div>
         )}
 
@@ -146,7 +156,7 @@ function Rooms({ api }) {
         )}
         <div aria-hidden="true" className="absolute inset-0 bg-black pointer-events-none transition-opacity duration-700" style={{ opacity: hud.fade && !over ? 1 : 0 }} />
         {hud.scare && <div aria-hidden="true" className="absolute inset-0 pointer-events-none water-scare" />}
-        {playing && hud.pad && <Keypad notes={live.notes} onTry={(c) => world.tryCode(c)} onKey={() => world.audio.key()} onClose={() => setHud((h) => ({ ...h, pad: false }))} />}
+        {playing && hud.pad && <Keypad notes={live.notes} onTry={(c) => world.tryCode(c)} onKey={() => world.audio.key()} onClose={closePad} />}
 
         {world && !over && live.paused && (
           <div className="absolute inset-0 z-20 grid place-items-center bg-black/65 text-center px-6 pointer-events-none">
@@ -158,7 +168,7 @@ function Rooms({ api }) {
           </div>
         )}
 
-        {!ready && !over && <Intro onGo={() => setReady(true)} level={level} foe={foe} />}
+        {!ready && !over && <Intro onGo={() => { setReady(true); mouse.grab(); }} level={level} foe={foe} />}
         {over && <Outside view={view} you={you} foe={foe} foeId={foeId} onAgain={() => act({ kind: "rematch" })} />}
         {failed && <p className="absolute inset-0 grid place-items-center text-center px-8 font-ui text-sm">This browser can&rsquo;t show 3D. Update Chrome, or close other tabs and reopen the game.</p>}
       </div>
@@ -217,13 +227,13 @@ function Notes({ hud, live, world, foe }) {
             return n == null ? (
               <span key={o} className="h-9 w-9 grid place-items-center rounded-lg bg-black/45 border border-dashed border-white/30 font-ui text-xs text-white/65">{o}</span>
             ) : (
-              <button key={o} onClick={() => world.say({ text: `The ${o} number is ${n}` })} aria-label={`Send: the ${o} number is ${n}`} className="pointer-events-auto relative h-9 w-9 grid place-items-center rounded-lg bg-[#fff4cf] text-[#2a2410] font-ui text-lg font-bold active:scale-90">{n}<Send size={11} className="absolute right-0.5 bottom-0.5 opacity-60" /></button>
+              <button key={o} onClick={() => sendNumber(world, live, i)} aria-label={`Send: the ${o} number is ${n}`} className="pointer-events-auto relative h-9 w-9 grid place-items-center rounded-lg bg-[#fff4cf] text-[#2a2410] font-ui text-lg font-bold active:scale-90">{n}<Send size={11} className="absolute right-0.5 bottom-0.5 opacity-60" /></button>
             );
           })}
         </div>
       )}
       {!note && live.symbol >= 0 && (
-        <button onClick={() => world.say({ text: `Turn the ${SYMBOLS[live.symbol]}`, symbol: live.symbol })} aria-label={`Send: turn the ${SYMBOLS[live.symbol]}`} className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-[#0b2a2c] border border-[#7dffe6]/60 px-3 py-1.5 font-ui text-sm font-semibold active:scale-95"><Glyph n={live.symbol} colour="#7dffe6" /> {SYMBOLS[live.symbol]} <Send size={14} /></button>
+        <button onClick={() => sendSymbol(world, live)} aria-label={`Send: turn the ${SYMBOLS[live.symbol]}`} className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-[#0b2a2c] border border-[#7dffe6]/60 px-3 py-1.5 font-ui text-sm font-semibold active:scale-95"><Glyph n={live.symbol} colour="#7dffe6" /> {SYMBOLS[live.symbol]} <Send size={14} /></button>
       )}
       {title && <CornerNote key={title.key} title={`Floor ${title.n}: ${title.name}`} hidden={!!note}>{title.line}</CornerNote>}
       <CornerNote key={`${title?.key}-${goal.id}`} short={goal.short} hidden={!!note}>{goal.text}</CornerNote>
@@ -231,6 +241,14 @@ function Notes({ hud, live, world, foe }) {
       {!note && live.staring && <p className="font-ui text-xs font-semibold text-[#ffd9d2] pl-1 [text-shadow:0_1px_4px_#000]">Don&rsquo;t look away</p>}
     </>
   );
+}
+
+function sendNumber(world, live, i) {
+  const n = live.goal === "code" && !live.open ? live.notes?.[i] : null;
+  if (n != null) world.say({ text: `The ${ORDINAL[i]} number is ${n}` });
+}
+function sendSymbol(world, live) {
+  if (live.symbol >= 0) world.say({ text: `Turn the ${SYMBOLS[live.symbol]}`, symbol: live.symbol });
 }
 
 function Glyph({ n, colour = "#fff", size = 30 }) {
@@ -262,6 +280,20 @@ function Keypad({ notes, onTry, onKey, onClose }) {
     onTry(next);
     setCode("");
   };
+  // type it on a keyboard too
+  const keys = useRef(null);
+  useEffect(() => {
+    keys.current = { press, back: () => setCode((c) => c.slice(0, -1)), onClose };
+  });
+  useEffect(() => {
+    const onDown = (e) => {
+      if (/^[0-9]$/.test(e.key)) keys.current.press(Number(e.key));
+      else if (e.key === "Backspace") keys.current.back();
+      else if (e.key === "Escape" || e.code === "KeyE") keys.current.onClose();
+    };
+    window.addEventListener("keydown", onDown);
+    return () => window.removeEventListener("keydown", onDown);
+  }, []);
   return (
     <div role="dialog" aria-label="Door code" className="absolute inset-0 z-[36] grid place-items-center bg-black/55" onClick={onClose}>
       <div className="rounded-2xl bg-[#23261f] border border-white/20 p-4 flex gap-4 items-center" onClick={(e) => e.stopPropagation()}>
@@ -317,7 +349,11 @@ function Outside({ view, you, foe, foeId, onAgain }) {
 }
 
 /* ------------------------------------------------------------------ controls */
-function useKeys(world, typing) {
+function useKeys(world, typing, live) {
+  const now = useRef(live);
+  useEffect(() => {
+    now.current = live;
+  }, [live]);
   useEffect(() => {
     if (!world || typing) return;
     const down = new Set();
@@ -330,11 +366,13 @@ function useKeys(world, typing) {
     };
     const onDown = (e) => {
       if (e.target.closest?.("input,textarea")) return;
-      if (/^(Key[WASDEFQ]|Arrow|Space|Shift)/.test(e.code)) e.preventDefault();
+      if (/^(Key[WASDEFQR]|Digit[1-4]|Arrow|Space|Shift)/.test(e.code)) e.preventDefault();
       if (e.repeat) return;
       if (e.code === "KeyE" || e.code === "Space") world.use();
       else if (e.code === "KeyF") world.toggleTorch();
       else if (e.code === "KeyQ") world.point();
+      else if (e.code === "KeyR") sendSymbol(world, now.current);
+      else if (e.code.startsWith("Digit")) sendNumber(world, now.current, Number(e.code[5]) - 1);
       down.add(e.code);
       apply();
     };
@@ -366,8 +404,8 @@ function Bar({ value, colour, label }) {
   );
 }
 
-/** Left thumb walks, right thumb looks. Hold Run to run. */
-function Controls({ world, live }) {
+/** Phone: left thumb walks, right thumb looks, Run switches on and off. Computer: mouse and keys. */
+function Controls({ world, live, mouse }) {
   const [stick, setStick] = useState(null);
   const [running, setRunning] = useState(false);
   const run = useRef(false);
@@ -421,7 +459,7 @@ function Controls({ world, live }) {
   const round = "absolute grid place-items-center rounded-full touch-none active:scale-90 transition-transform font-ui font-bold";
   return (
     <>
-      <div onPointerDown={start} onPointerMove={drag} onPointerUp={end} onPointerCancel={end} className="absolute inset-0 touch-none cursor-grab active:cursor-grabbing" aria-hidden="true">
+      <div onPointerDown={start} onPointerMove={drag} onPointerUp={end} onPointerCancel={end} data-look="" className="absolute inset-0 touch-none" aria-hidden="true">
         {stick ? (
           <span className="absolute h-28 w-28 -ml-14 -mt-14 rounded-full border-2 border-white/30 bg-white/5" style={{ left: stick.x, top: stick.y }}>
             <span className="absolute left-1/2 top-1/2 h-12 w-12 -ml-6 -mt-6 rounded-full bg-white/45" style={{ transform: `translate(${stick.dx}px,${stick.dy}px)` }} />
@@ -437,12 +475,14 @@ function Controls({ world, live }) {
         {live.stamina < 0.98 && !live.chase && <Bar value={live.stamina} colour={live.tired ? "#ff8a65" : "#9be7c4"} label="Breath" />}
         <span className="sr-only">Danger {Math.round(danger * 100)}%</span>
       </div>
-      <p className="absolute left-4 bottom-4 font-ui text-xs text-white/65 pointer-events-none pointer-coarse:hidden">WASD to walk, Shift to run, drag to look, E to use{live.torch != null ? ", F for the torch" : ""}, Q to point</p>
+      <KeyHints mouse={mouse} keys={[["WASD", "walk"], ["Shift", "run"], live.torch != null && ["F", "torch"], ["Q", "drop a light"], live.goal === "code" && !live.open && Object.keys(live.notes || {}).length > 0 && ["1-4", "send a number"], live.symbol >= 0 && ["R", "send the symbol"], ["H", "help"], ["Tab", "free the mouse"]]} />
+      {mouse.locked && <span aria-hidden="true" className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -ml-[3px] -mt-[3px] rounded-full bg-white/70 pointer-events-none" />}
+      {mouse.desktop && live.use && <p className="absolute left-1/2 top-[56%] -translate-x-1/2 rounded-full bg-black/60 px-3 py-1.5 font-ui text-sm font-semibold pointer-events-none"><kbd className="rounded bg-white/20 px-1.5 font-ui">E</kbd> {live.use}</p>}
 
       <button onPointerDown={toggleRun} aria-pressed={running} className={`${round} right-5 bottom-9 h-[5.5rem] w-[5.5rem] text-lg border-2 ${running ? "bg-white/85 text-[#2a2410] border-white" : "bg-white/20 border-white/60"} pointer-fine:hidden`}>{running ? "Running" : "Run"}</button>
-      {live.use && <button onPointerDown={(e) => { e.preventDefault(); world.use(); }} className={`${round} right-32 bottom-12 h-20 w-20 bg-[#f2dd8a] text-[#2a2410] text-sm leading-tight px-1`}>{live.use}</button>}
-      <button onPointerDown={(e) => { e.preventDefault(); world.point(); }} aria-label="Point: drop a light your partner can see" className={`${round} right-6 bottom-36 h-14 w-14 bg-black/50 border-2 border-white/40`}><MapPin size={22} /></button>
-      {live.torch != null && <button onPointerDown={(e) => { e.preventDefault(); world.toggleTorch(); }} aria-label="Torch" aria-pressed={!!live.torchOn} className={`${round} right-6 bottom-[13.5rem] h-14 w-14 border-2 ${live.torchOn ? "bg-[#fff2b8] text-[#2a2410] border-white" : "bg-black/50 border-white/40"}`}><Flashlight size={22} /></button>}
+      {live.use && <button onPointerDown={(e) => { e.preventDefault(); world.use(); }} className={`${round} right-32 bottom-12 h-20 w-20 bg-[#f2dd8a] text-[#2a2410] text-sm leading-tight px-1 pointer-fine:hidden`}>{live.use}</button>}
+      <button onPointerDown={(e) => { e.preventDefault(); world.point(); }} aria-label="Point: drop a light your partner can see" className={`${round} right-6 bottom-36 h-14 w-14 bg-black/50 border-2 border-white/40 pointer-fine:hidden`}><MapPin size={22} /></button>
+      {live.torch != null && <button onPointerDown={(e) => { e.preventDefault(); world.toggleTorch(); }} aria-label="Torch" aria-pressed={!!live.torchOn} className={`${round} right-6 bottom-[13.5rem] h-14 w-14 border-2 ${live.torchOn ? "bg-[#fff2b8] text-[#2a2410] border-white" : "bg-black/50 border-white/40"} pointer-fine:hidden`}><Flashlight size={22} /></button>}
     </>
   );
 }

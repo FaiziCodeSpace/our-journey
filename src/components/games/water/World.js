@@ -545,7 +545,7 @@ export class World {
     const l = this.look;
     l.idle += dt;
     // when you just run ahead without steering the view, it slowly looks ahead too
-    if (l.idle > 0.9 && this.me.alive && this.me.p.vz < -2) l.yaw = turn(l.yaw, clamp(-this.me.p.vx * 0.05, -0.3, 0.3), 0.7, dt);
+    if (!this.freeLook && l.idle > 0.9 && this.me.alive && this.me.p.vz < -2) l.yaw = turn(l.yaw, clamp(-this.me.p.vx * 0.05, -0.3, 0.3), 0.7, dt);
     const fp = this.firstPerson && this.me.alive;
     this.eye = this.eye || new THREE.Vector3(who.x, who.y, who.z);
     const far = this.eye.distanceTo(new THREE.Vector3(who.x, who.y, who.z)) > 7;
@@ -693,6 +693,10 @@ export class World {
   }
   setSoft(on) {
     this.soft = on;
+  }
+  /** With a mouse the view is entirely yours: it never drifts by itself. */
+  setFreeLook(on) {
+    this.freeLook = on;
   }
   setView(first) {
     this.firstPerson = first;

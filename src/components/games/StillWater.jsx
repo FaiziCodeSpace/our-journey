@@ -8,6 +8,7 @@ import Reactions from "./Reactions";
 import Avatar from "../Avatar";
 import { useGame } from "./useGame";
 import { useFullscreen } from "./useFullscreen";
+import { KeyHints, MouseSpeed, useMouseLook } from "./useMouseLook";
 import { World, LEVELS } from "./water/World";
 import { Link } from "./water/net";
 import { getOtherIdentity, names } from "@/lib/identity";
@@ -120,7 +121,17 @@ function Hall({ api }) {
     world.setSoft(soft);
   }, [world, first, soft]);
 
-  useKeys(world);
+  const toggleView = useCallback(() => setFirst((f) => {
+    keep(VIEW_KEY, !f);
+    return !f;
+  }), []);
+  const throwOne = useCallback(() => world?.throwStone(), [world]);
+  const mouse = useMouseLook(stageRef, world, { active: ready && !over && !menu && !failed, onClick: throwOne });
+  const { locked } = mouse;
+  useEffect(() => {
+    if (world && !world.dead) world.setFreeLook(locked);
+  }, [world, locked]);
+  useKeys(world, toggleView);
 
   return (
     <div>
@@ -130,7 +141,7 @@ function Hall({ api }) {
         <div aria-hidden="true" className="absolute inset-0 pointer-events-none" style={{ opacity: Math.max(0, (live.tension || 0) - 0.3) * 0.95, background: "radial-gradient(ellipse at center,transparent 38%,rgba(120,0,8,.75) 112%)" }} />
         <div aria-hidden="true" className="absolute inset-[-50%] pointer-events-none water-grain" />
 
-        {world && !over && !hud.scare && <Controls world={world} live={live} />}
+        {world && !over && !hud.scare && <Controls world={world} live={live} mouse={mouse} />}
 
         <div className="absolute inset-x-0 top-0 z-30 p-3 flex items-start gap-2 pointer-events-none">
           <div className="flex-1 min-w-0 flex flex-col items-start gap-2">
@@ -144,10 +155,11 @@ function Hall({ api }) {
         {menu && <button aria-label="Close settings" onClick={() => setMenu(false)} className="absolute inset-0 z-[35] cursor-default" />}
         {menu && (
           <div className="absolute right-3 top-16 z-40 w-64 rounded-2xl bg-[#101a1b] border border-white/15 p-2 font-ui text-sm">
-            <Toggle on={first} label="See through your eyes" hint="Much scarier" onClick={() => { keep(VIEW_KEY, !first); setFirst(!first); }} />
+            <Toggle on={first} label="See through your eyes" hint="Much scarier" onClick={toggleView} />
+            <MouseSpeed mouse={mouse} />
             <Toggle on={soft} label="Gentle scares" hint="No sudden face or scream" onClick={() => { keep(SOFT_KEY, !soft); softRef.current = !soft; setSoft(!soft); }} />
             <button onClick={async () => { if (!window.confirm("Start again from level 1, for both of you?")) return; setMenu(false); await act({ kind: "restart" }); }} className="w-full text-left rounded-xl px-3 py-2.5 hover:bg-white/10">Start again from level 1</button>
-            <p className="flex items-center gap-2 px-3 py-2 text-xs text-white/65"><Wifi size={14} /> {live.direct ? "Phones connected directly" : "Connected through the server"}</p>
+            <p className="flex items-center gap-2 px-3 py-2 text-xs text-white/65"><Wifi size={14} /> {live.direct ? "Connected directly to each other" : "Connected through the server"}</p>
           </div>
         )}
 
@@ -164,7 +176,7 @@ function Hall({ api }) {
           </div>
         )}
 
-        {!ready && !over && <Intro onGo={() => setReady(true)} level={view.level} foe={foe} />}
+        {!ready && !over && <Intro onGo={() => { setReady(true); mouse.grab(); }} level={view.level} foe={foe} />}
         {over && <Dawn view={view} you={you} foe={foe} foeId={foeId} onAgain={() => act({ kind: "rematch" })} />}
         {failed && <p className="absolute inset-0 grid place-items-center text-center px-8 font-ui text-sm">This browser can&rsquo;t show 3D. Update Chrome, or close other tabs and reopen the game.</p>}
       </div>
@@ -259,7 +271,7 @@ function Dawn({ view, you, foe, foeId, onAgain }) {
 }
 
 /* ------------------------------------------------------------------ controls */
-function useKeys(world) {
+function useKeys(world, toggleView) {
   useEffect(() => {
     if (!world) return;
     const down = new Set();
@@ -272,10 +284,11 @@ function useKeys(world) {
     };
     const onDown = (e) => {
       if (e.target.closest?.("input,textarea")) return;
-      if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) e.preventDefault();
+      if (/^(Key[WASDEFV]|Arrow|Space|Shift)/.test(e.code)) e.preventDefault();
       if (e.repeat) return;
       if (e.code === "Space") world.jump();
       else if (e.code === "KeyE" || e.code === "KeyF") world.throwStone();
+      else if (e.code === "KeyV") toggleView();
       down.add(e.code);
       apply();
     };
@@ -295,16 +308,16 @@ function useKeys(world) {
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", clear);
     };
-  }, [world]);
+  }, [world, toggleView]);
 }
 
-/** Left thumb moves, right thumb looks, two buttons. A mouse just drags to look. */
-function Controls({ world, live }) {
+/** Phone: left thumb moves, right thumb looks, two buttons. Computer: mouse and keys. */
+function Controls({ world, live, mouse }) {
   const [stick, setStick] = useState(null);
   const touches = useRef(new Map());
 
   const start = useCallback((e) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.pointerType !== "mouse") e.currentTarget.setPointerCapture(e.pointerId);
     const r = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
@@ -316,6 +329,7 @@ function Controls({ world, live }) {
   const drag = useCallback((e) => {
     const t = touches.current.get(e.pointerId);
     if (!t) return;
+    if (e.pointerType === "mouse" && !e.buttons) return void touches.current.delete(e.pointerId);
     const dx = e.clientX - t.x;
     const dy = e.clientY - t.y;
     if (t.move) {
@@ -342,7 +356,7 @@ function Controls({ world, live }) {
   const loud = Math.max(live.noise || 0, live.tension || 0);
   return (
     <>
-      <div onPointerDown={start} onPointerMove={drag} onPointerUp={end} onPointerCancel={end} className="absolute inset-0 touch-none cursor-grab active:cursor-grabbing" aria-hidden="true">
+      <div onPointerDown={start} onPointerMove={drag} onPointerUp={end} onPointerCancel={end} data-look="" className="absolute inset-0 touch-none" aria-hidden="true">
         {stick ? (
           <span className="absolute h-28 w-28 -ml-14 -mt-14 rounded-full border-2 border-white/30 bg-white/5" style={{ left: stick.x, top: stick.y }}>
             <span className="absolute left-1/2 top-1/2 h-12 w-12 -ml-6 -mt-6 rounded-full bg-white/45" style={{ transform: `translate(${stick.dx}px,${stick.dy}px)` }} />
@@ -356,13 +370,13 @@ function Controls({ world, live }) {
         <Ear size={16} className={loud > 0.6 ? "text-[#ff6b6b]" : "text-white/70"} />
         <span className="flex gap-[3px]">{Array.from({ length: 9 }, (_, i) => <span key={i} className="w-1.5 rounded-full transition-colors" style={{ height: 6 + i * 1.6, background: loud * 9 > i ? (i > 5 ? "#ff5252" : i > 2 ? "#ffd166" : "#9be7c4") : "rgba(255,255,255,.2)" }} />)}</span>
       </div>
-      <p className="absolute left-4 bottom-4 font-ui text-xs text-white/65 pointer-events-none pointer-coarse:hidden">WASD to move, Space to jump, E to throw, drag to look</p>
+      <KeyHints mouse={mouse} keys={[["WASD", "move"], ["Space", "jump"], live.stones > 0 && ["Click", "throw a stone"], ["V", "change view"], ["H", "help"], ["Tab", "free the mouse"]]} />
 
-      <button onPointerDown={(e) => { e.preventDefault(); world.throwStone(); }} disabled={!live.stones} aria-label={`Throw a stone, ${live.stones || 0} left`} className="absolute right-32 bottom-8 h-16 w-16 rounded-full bg-black/45 border-2 border-[#ff7fb0] touch-none active:scale-90 transition-transform disabled:opacity-35">
+      <button onPointerDown={(e) => { e.preventDefault(); world.throwStone(); }} disabled={!live.stones} aria-label={`Throw a stone, ${live.stones || 0} left`} className="absolute right-32 bottom-8 h-16 w-16 rounded-full bg-black/45 border-2 border-[#ff7fb0] touch-none active:scale-90 transition-transform disabled:opacity-35 pointer-fine:right-5 pointer-fine:h-14 pointer-fine:w-14">
         <svg viewBox="0 0 24 24" width="30" height="30" className="mx-auto" aria-hidden="true"><path d="M4 15 6 8l6-3 6 3 2 6-4 5H8z" fill="#d8cfc8" stroke="#ff7fb0" strokeWidth="1.6" strokeLinejoin="round" /><path d="m6 8 5 3 7-3M11 11l-1 8M11 11l9 3" stroke="#8d8380" strokeWidth="1.2" fill="none" /></svg>
         <span className="absolute -right-1 -top-1 h-6 w-6 grid place-items-center rounded-full bg-[#ff7fb0] text-[#2b0d18] font-ui text-xs font-bold">{live.stones || 0}</span>
       </button>
-      <button onPointerDown={(e) => { e.preventDefault(); world.jump(); }} aria-label="Jump" className="absolute right-5 bottom-10 h-24 w-24 rounded-full bg-white/20 border-2 border-white/60 font-ui text-lg font-bold touch-none active:scale-90 active:bg-white/40 transition-transform">Jump</button>
+      <button onPointerDown={(e) => { e.preventDefault(); world.jump(); }} aria-label="Jump" className="absolute right-5 bottom-10 h-24 w-24 rounded-full bg-white/20 border-2 border-white/60 font-ui text-lg font-bold touch-none active:scale-90 active:bg-white/40 transition-transform pointer-fine:hidden">Jump</button>
       {live.mate > 12 && !live.mateLost && !live.paused && <p className="absolute right-4 top-16 font-ui text-xs text-white/75 pointer-events-none flex items-center gap-1"><Eye size={13} /> {live.mate} m apart</p>}
     </>
   );
